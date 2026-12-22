@@ -1,0 +1,351 @@
+name: Release PreBench
+
+# Builds the PreBench desktop installers for Linux, Windows and macOS and publishes
+# them to Cloudflare R2 (dl.prebench.space). This repo is public, so its Actions
+# minutes are free; the app (PreBench) and the agent (prebench-admin) stay private
+# and are checked out with read-only deploy keys.
+#
+# Start it from the PreBench repo with scripts/release.sh X.Y.Z, which bumps the
+# version, pushes, and runs this with the exact commits to build.
+#
+# Safety, because this repo and its logs are public:
+#   - Only people with write access can run it (workflow_dispatch). There is no
+#     pull_request trigger, so a fork can never run it with these secrets.
+#   - Nothing is uploaded as a GitHub artifact. Builds go straight to R2.
+#   - Inputs are validated before any build starts and are passed to scripts
+#     through environment variables, never pasted into shell code.
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Version tag, for example v0.1.51 (must match package.json at app_commit)
+        required: true
+        type: string
+      app_commit:
+        description: Full SHA of the PreBench commit to build
+        required: true
+        type: string
+      agent_commit:
+        description: Full SHA of the prebench-admin commit whose desktop-agent/ ships
+        required: true
+        type: string
+      macos:
+        description: Also build macOS (unsigned)
+        required: false
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: prebench-release
+  cancel-in-progress: false
+
+env:
+  PREBENCH_REPO: MKSubrahmanya12345/prebench-releases
+  PREBENCH_APP_REPO: MKSubrahmanya12345/PreBench
+  PREBENCH_AGENT_REPO: MKSubrahmanya12345/prebench-admin
+  PREBENCH_ARDUINO_VERSION: '1.6.0'
+  PREBENCH_OPENCODE_VERSION: '2.2.3'
+  # Release builds must ship the agent compiled; the build scripts fail otherwise.
+  PREBENCH_REQUIRE_COMPILED_AGENT: '1'
+  PREBENCH_RELEASE_TAG: ${{ inputs.tag }}
+  # Installed launchers use the local agent on 127.0.0.1:4097.
+  VITE_AGENT_BASE_URL: ''
+  # R2 is S3-compatible. The build scripts upload the Arduino core archives with these,
+  # and the AWS CLI uploads everything else.
+  R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+  R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+  R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+  R2_BUCKET: ${{ secrets.R2_BUCKET }}
+  R2_PUBLIC_URL: ${{ secrets.R2_PUBLIC_URL }}
+  AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+  AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+  AWS_DEFAULT_REGION: auto
+  AWS_REQUEST_CHECKSUM_CALCULATION: when_required
+  AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
+  # Unsigned until certificates exist (SmartScreen and Gatekeeper will warn).
+  CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+
+jobs:
+  check:
+    name: Check the inputs and secrets
+    runs-on: ubuntu-latest
+    steps:
+      - name: Validate inputs and secrets
+        env:
+          APP_COMMIT: ${{ inputs.app_commit }}
+          AGENT_COMMIT: ${{ inputs.agent_commit }}
+          HAS_APP_KEY: ${{ secrets.PREBENCH_DEPLOY_KEY != '' }}
+          HAS_AGENT_KEY: ${{ secrets.AGENT_DEPLOY_KEY != '' }}
+        run: |
+          [[ "$PREBENCH_RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]] || { echo "::error::tag must look like v0.1.51"; exit 1; }
+          [[ "$APP_COMMIT" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::app_commit must be a full 40-character SHA"; exit 1; }
+          [[ "$AGENT_COMMIT" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::agent_commit must be a full 40-character SHA"; exit 1; }
+          missing=()
+          [[ "$HAS_APP_KEY" == true ]] || missing+=(PREBENCH_DEPLOY_KEY)
+          [[ "$HAS_AGENT_KEY" == true ]] || missing+=(AGENT_DEPLOY_KEY)
+          for name in R2_ACCOUNT_ID R2_ACCESS_KEY_ID R2_SECRET_ACCESS_KEY R2_BUCKET R2_PUBLIC_URL; do
+            [[ -n "${!name}" ]] || missing+=("$name")
+          done
+          if (( ${#missing[@]} )); then echo "::error::Missing secrets on prebench-releases: ${missing[*]}"; exit 1; fi
+
+      - name: Check out PreBench at the requested commit
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ env.PREBENCH_APP_REPO }}
+          ref: ${{ inputs.app_commit }}
+          ssh-key: ${{ secrets.PREBENCH_DEPLOY_KEY }}
+          path: app
+          persist-credentials: false
+          sparse-checkout: |
+            package.json
+            installer/package.json
+          sparse-checkout-cone-mode: false
+
+      - name: The tag matches both package versions
+        run: |
+          app="$(node -p "require('./app/package.json').version")"
+          installer="$(node -p "require('./app/installer/package.json').version")"
+          [[ "$app" == "$installer" ]] || { echo "::error::package.json ($app) and installer/package.json ($installer) differ"; exit 1; }
+          [[ "v$app" == "$PREBENCH_RELEASE_TAG" ]] || { echo "::error::tag $PREBENCH_RELEASE_TAG does not match version $app"; exit 1; }
+          echo "Building PreBench $PREBENCH_RELEASE_TAG"
+
+  linux:
+    name: Linux
+    needs: check
+    runs-on: ubuntu-latest
+    steps:
+      # The installer build plus the Arduino cores do not fit on a stock runner disk.
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost
+          df -h /
+
+      - uses: actions/checkout@v4
+        with: { path: ci }
+      - name: Check out PreBench
+        uses: actions/checkout@v4
+        with: { repository: '${{ env.PREBENCH_APP_REPO }}', ref: '${{ inputs.app_commit }}', ssh-key: '${{ secrets.PREBENCH_DEPLOY_KEY }}', path: app, persist-credentials: false }
+      - name: Check out the private desktop agent
+        uses: actions/checkout@v4
+        with: { repository: '${{ env.PREBENCH_AGENT_REPO }}', ref: '${{ inputs.agent_commit }}', ssh-key: '${{ secrets.AGENT_DEPLOY_KEY }}', path: agent, sparse-checkout: desktop-agent, persist-credentials: false }
+      - name: Place the agent (no .env)
+        run: bash ci/.github/scripts/place-agent.sh
+
+      - name: Cache key month
+        id: month
+        run: echo "value=$(date +%Y-%m)" >> "$GITHUB_OUTPUT"
+      - name: Restore the Arduino core cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/arduino-cache
+          key: arduino-cores-${{ runner.os }}-${{ hashFiles('app/scripts/build-arduino-cores.sh') }}-${{ steps.month.outputs.value }}
+
+      - uses: actions/setup-node@v4
+        with: { node-version: 20, cache: npm, cache-dependency-path: app/package-lock.json }
+      # A compiled module only loads on the Python it was built for. 3.12 last stays the default.
+      - uses: actions/setup-python@v5
+        with:
+          python-version: |
+            3.10
+            3.11
+            3.13
+            3.12
+
+      - name: Compile the agent
+        working-directory: app
+        run: |
+          python3.12 scripts/compile-agent.py --agent langgraph-agent --primary python3.12 --pythons python3.10 python3.11 python3.12 python3.13 --jobs 2
+          bash ../ci/.github/scripts/check-agent-compiled.sh langgraph-agent
+
+      - name: Install dependencies
+        working-directory: app
+        run: |
+          npm ci --no-audit --no-fund
+          npm --prefix frontend ci --no-audit --no-fund
+
+      - name: Fetch arduino-cli and opencode
+        run: |
+          mkdir -p /tmp/arduino-cli /tmp/opencode
+          curl -fsSL --retry 3 "https://github.com/arduino/arduino-cli/releases/download/v${PREBENCH_ARDUINO_VERSION}/arduino-cli_${PREBENCH_ARDUINO_VERSION}_Linux_64bit.tar.gz" | tar -xz -C /tmp/arduino-cli
+          curl -fsSL --retry 3 "https://github.com/anomalyco/opencode/releases/download/v${PREBENCH_OPENCODE_VERSION}/opencode-linux-x64.tar.gz" | tar -xz -C /tmp/opencode
+          OPENCODE_BIN="$(find /tmp/opencode -type f -name opencode -print -quit)"
+          test -n "$OPENCODE_BIN"
+          echo "PREBENCH_ARDUINO_CLI=/tmp/arduino-cli/arduino-cli" >> "$GITHUB_ENV"
+          echo "PREBENCH_OPENCODE=$OPENCODE_BIN" >> "$GITHUB_ENV"
+
+      - name: Build the Linux installers
+        working-directory: app
+        env:
+          PREBENCH_ARDUINO_CACHE: ${{ runner.temp }}/arduino-cache
+        run: |
+          bash scripts/build-installer-tarball.sh
+          PREBENCH_SKIP_BUILD=1 bash scripts/build-installer-deb.sh
+
+      - name: Publish to R2
+        run: |
+          version="${PREBENCH_RELEASE_TAG#v}"
+          bash ci/.github/scripts/publish-platform.sh linux app/release/installer \
+            PreBench-Installer prebench-linux-mint-installer.tar.gz "prebench-installer_${version//-/'~'}_amd64.deb" \
+            prebench-update-linux.tar.gz update-manifest-linux.json
+
+  windows:
+    name: Windows
+    needs: check
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with: { path: ci }
+      - name: Check out PreBench
+        uses: actions/checkout@v4
+        with: { repository: '${{ env.PREBENCH_APP_REPO }}', ref: '${{ inputs.app_commit }}', ssh-key: '${{ secrets.PREBENCH_DEPLOY_KEY }}', path: app, persist-credentials: false }
+      - name: Check out the private desktop agent
+        uses: actions/checkout@v4
+        with: { repository: '${{ env.PREBENCH_AGENT_REPO }}', ref: '${{ inputs.agent_commit }}', ssh-key: '${{ secrets.AGENT_DEPLOY_KEY }}', path: agent, sparse-checkout: desktop-agent, persist-credentials: false }
+      - name: Place the agent (no .env)
+        run: bash ci/.github/scripts/place-agent.sh
+
+      - name: Cache key month
+        id: month
+        run: echo "value=$(date +%Y-%m)" >> "$GITHUB_OUTPUT"
+      - name: Restore the Arduino core cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/arduino-cache
+          key: arduino-cores-${{ runner.os }}-${{ hashFiles('app/scripts/build-arduino-cores.sh') }}-${{ steps.month.outputs.value }}
+
+      - uses: actions/setup-node@v4
+        with: { node-version: 20, cache: npm, cache-dependency-path: app/package-lock.json }
+      # The Windows installer bundles its own Python 3.12, so one compile is enough.
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
+
+      - name: Compile the agent
+        working-directory: app
+        run: |
+          python scripts/compile-agent.py --agent langgraph-agent --primary python --pythons python --jobs 2
+          bash ../ci/.github/scripts/check-agent-compiled.sh langgraph-agent
+
+      - name: Install dependencies
+        working-directory: app
+        run: |
+          npm ci --no-audit --no-fund
+          npm --prefix frontend ci --no-audit --no-fund
+
+      - name: Build the Windows installer
+        working-directory: app
+        env:
+          PREBENCH_ARDUINO_CACHE: ${{ runner.temp }}/arduino-cache
+        run: bash scripts/build-installer-windows.sh
+
+      - name: Publish to R2
+        run: |
+          bash ci/.github/scripts/publish-platform.sh windows app/release \
+            PreBench-Windows-Installer-x64.zip prebench-update-windows.zip update-manifest-windows.json
+
+  macos:
+    name: macOS ${{ matrix.arch }}
+    needs: check
+    if: inputs.macos
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-latest
+            arch: arm64
+            update: true
+          - runner: macos-15-intel
+            arch: x64
+            update: false
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+        with: { path: ci }
+      - name: Check out PreBench
+        uses: actions/checkout@v4
+        with: { repository: '${{ env.PREBENCH_APP_REPO }}', ref: '${{ inputs.app_commit }}', ssh-key: '${{ secrets.PREBENCH_DEPLOY_KEY }}', path: app, persist-credentials: false }
+      - name: Check out the private desktop agent
+        uses: actions/checkout@v4
+        with: { repository: '${{ env.PREBENCH_AGENT_REPO }}', ref: '${{ inputs.agent_commit }}', ssh-key: '${{ secrets.AGENT_DEPLOY_KEY }}', path: agent, sparse-checkout: desktop-agent, persist-credentials: false }
+      - name: Place the agent (no .env)
+        run: bash ci/.github/scripts/place-agent.sh
+
+      - uses: actions/setup-node@v4
+        with: { node-version: 20, cache: npm, cache-dependency-path: app/package-lock.json }
+      - uses: actions/setup-python@v5
+        with:
+          python-version: |
+            3.10
+            3.11
+            3.13
+            3.12
+
+      - name: Compile the agent
+        working-directory: app
+        run: |
+          python3.12 scripts/compile-agent.py --agent langgraph-agent --primary python3.12 --pythons python3.10 python3.11 python3.12 python3.13 --jobs 2
+          bash ../ci/.github/scripts/check-agent-compiled.sh langgraph-agent
+
+      - name: Install dependencies
+        working-directory: app
+        run: |
+          npm ci --no-audit --no-fund
+          npm --prefix frontend ci --no-audit --no-fund
+
+      - name: Build the macOS installer
+        working-directory: app
+        run: bash scripts/build-installer-macos.sh
+
+      - name: Publish to R2
+        env:
+          ARCH: ${{ matrix.arch }}
+          WITH_UPDATE: ${{ matrix.update }}
+        run: |
+          files=("PreBench-macOS-${ARCH}.dmg")
+          if [[ "$WITH_UPDATE" == true ]]; then files+=(prebench-update-darwin.tar.gz update-manifest-darwin.json); fi
+          bash ci/.github/scripts/publish-platform.sh "macos-${ARCH}" app/release "${files[@]}"
+
+  finalize:
+    name: Make it the latest release
+    needs: [linux, windows, macos]
+    # macOS is optional: a failed or skipped macOS build keeps the previous macOS download.
+    if: ${{ !cancelled() && needs.linux.result == 'success' && needs.windows.result == 'success' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      MACOS_RESULT: ${{ needs.macos.result }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Copy to latest, write latest.json, prune old releases
+        run: |
+          required=(linux windows)
+          if [[ "$MACOS_RESULT" == success ]]; then required+=(macos-arm64 macos-x64); fi
+          bash .github/scripts/finalize.sh "${required[@]}"
+          if [[ "$MACOS_RESULT" != success ]]; then echo "::warning::macOS was $MACOS_RESULT; testers keep the previous macOS download."; fi
+
+      # Recording the release is also repository activity, which keeps the
+      # scheduled keepalive workflow from being switched off after 60 quiet days.
+      - name: Record the release in RELEASES.md and tag it
+        env:
+          APP_COMMIT: ${{ inputs.app_commit }}
+          AGENT_COMMIT: ${{ inputs.agent_commit }}
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          [[ -f RELEASES.md ]] || printf '# PreBench releases\n\nInstallers are on dl.prebench.space and https://prebench.space/download.\n\n' > RELEASES.md
+          line="- $PREBENCH_RELEASE_TAG, $(date -u +%Y-%m-%d), app ${APP_COMMIT:0:7}, agent ${AGENT_COMMIT:0:7}, macOS ${MACOS_RESULT}"
+          awk -v line="$line" 'NR==4{print; print line; next} {print}' RELEASES.md > RELEASES.md.new && mv RELEASES.md.new RELEASES.md
+          git add RELEASES.md
+          git commit -m "Release $PREBENCH_RELEASE_TAG"
+          git push origin HEAD:main
+          if ! git ls-remote --exit-code --tags origin "refs/tags/$PREBENCH_RELEASE_TAG" >/dev/null; then
+            git tag "$PREBENCH_RELEASE_TAG"
+            git push origin "refs/tags/$PREBENCH_RELEASE_TAG"
+          fi

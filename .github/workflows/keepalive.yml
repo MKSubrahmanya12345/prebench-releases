@@ -1,0 +1,39 @@
+name: Keep the PreBench account service awake
+
+# Render's free plan puts prebench.onrender.com to sleep after 15 idle minutes, and
+# a cold start makes the first sign-in or model call wait. A ping every 14 minutes
+# keeps it warm. Free, because this repo is public.
+#
+# GitHub switches scheduled workflows off after 60 days with no activity in the repo.
+# The monthly job re-enables this workflow so the timer never runs out, even if no
+# release happens in between.
+
+on:
+  schedule:
+    - cron: '*/14 * * * *'
+    - cron: '17 3 1 * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ping:
+    if: github.event.schedule != '17 3 1 * *'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Ping the account service
+        run: curl --fail --silent --show-error --retry 2 --max-time 60 https://prebench.onrender.com/health >/dev/null
+
+  stay-enabled:
+    if: github.event.schedule == '17 3 1 * *' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      actions: write
+    steps:
+      - name: Re-enable this workflow (resets the 60-day timer)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X PUT "repos/${GITHUB_REPOSITORY}/actions/workflows/keepalive.yml/enable"
