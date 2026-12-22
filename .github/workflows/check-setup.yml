@@ -1,0 +1,80 @@
+name: Check the release setup
+
+# Proves every secret release.yml needs actually works, without building anything:
+# both deploy keys can check out their repo, the R2 key can write, read and delete in
+# the bucket, and R2_PUBLIC_URL serves that same bucket. Secret values never print.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+  R2_BUCKET: ${{ secrets.R2_BUCKET }}
+  R2_PUBLIC_URL: ${{ secrets.R2_PUBLIC_URL }}
+  AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+  AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+  AWS_DEFAULT_REGION: auto
+  AWS_REQUEST_CHECKSUM_CALCULATION: when_required
+  AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: PREBENCH_DEPLOY_KEY can read the app
+        uses: actions/checkout@v4
+        with:
+          repository: MKSubrahmanya12345/PreBench
+          ssh-key: ${{ secrets.PREBENCH_DEPLOY_KEY }}
+          path: app
+          persist-credentials: false
+          sparse-checkout: package.json
+          sparse-checkout-cone-mode: false
+      - name: AGENT_DEPLOY_KEY can read the desktop agent
+        uses: actions/checkout@v4
+        with:
+          repository: MKSubrahmanya12345/prebench-admin
+          ssh-key: ${{ secrets.AGENT_DEPLOY_KEY }}
+          path: agent
+          persist-credentials: false
+          sparse-checkout: desktop-agent
+      - name: Both checkouts have what a release needs
+        run: |
+          echo "PreBench version at main: $(node -p "require('./app/package.json').version")"
+          test -f agent/desktop-agent/lgraph_agent/__main__.py && echo "desktop agent found"
+          rm -rf app agent
+
+      - name: The R2 key can write, read and delete, and R2_PUBLIC_URL serves the same bucket
+        run: |
+          set -euo pipefail
+          for name in R2_ACCOUNT_ID R2_BUCKET R2_PUBLIC_URL AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY; do
+            [[ -n "${!name}" ]] || { echo "::error::$name is empty"; exit 1; }
+          done
+          [[ "$R2_ACCOUNT_ID" =~ ^[0-9a-f]{32}$ ]] || echo "::warning::R2_ACCOUNT_ID does not look like a 32-character Cloudflare account id"
+          endpoint="https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com"
+          key="setup-check/${GITHUB_RUN_ID}.txt"
+          token="prebench-setup-check-$(openssl rand -hex 12)"
+          printf '%s' "$token" > check.txt
+          aws s3api list-objects-v2 --endpoint-url "$endpoint" --bucket "$R2_BUCKET" --max-items 1 >/dev/null \
+            || { echo "::error::Cannot list the bucket: check R2_ACCOUNT_ID, R2_BUCKET and the key"; exit 1; }
+          echo "list: ok"
+          aws s3 cp check.txt "s3://$R2_BUCKET/$key" --endpoint-url "$endpoint" --only-show-errors --cache-control no-cache \
+            || { echo "::error::Cannot write: the token needs Object Read & Write on this bucket"; exit 1; }
+          echo "write: ok"
+          aws s3 cp "s3://$R2_BUCKET/$key" back.txt --endpoint-url "$endpoint" --only-show-errors
+          [[ "$(cat back.txt)" == "$token" ]] && echo "read: ok"
+          public=""
+          for attempt in 1 2 3 4 5; do
+            public="$(curl -fsS --max-time 20 "${R2_PUBLIC_URL%/}/$key?n=$attempt" || true)"
+            [[ "$public" == "$token" ]] && break
+            sleep 3
+          done
+          aws s3 rm "s3://$R2_BUCKET/$key" --endpoint-url "$endpoint" --only-show-errors
+          echo "delete: ok"
+          [[ "$public" == "$token" ]] || { echo "::error::R2_PUBLIC_URL does not serve this bucket (or public access is off)"; exit 1; }
+          echo "public URL: ok"
+          echo "Everything release.yml needs works."
