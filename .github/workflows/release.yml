@@ -314,20 +314,24 @@ jobs:
   finalize:
     name: Make it the latest release
     needs: [linux, windows, macos]
-    # macOS is optional: a failed or skipped macOS build keeps the previous macOS download.
-    if: ${{ !cancelled() && needs.linux.result == 'success' && needs.windows.result == 'success' }}
+    # Windows is the only required platform: a failed or skipped Linux/macOS build
+    # keeps the previous download for that platform instead of blocking the release.
+    if: ${{ !cancelled() && needs.windows.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
     env:
+      LINUX_RESULT: ${{ needs.linux.result }}
       MACOS_RESULT: ${{ needs.macos.result }}
     steps:
       - uses: actions/checkout@v4
       - name: Copy to latest, write latest.json, prune old releases
         run: |
-          required=(linux windows)
+          required=(windows)
+          if [[ "$LINUX_RESULT" == success ]]; then required+=(linux); fi
           if [[ "$MACOS_RESULT" == success ]]; then required+=(macos-arm64 macos-x64); fi
           bash .github/scripts/finalize.sh "${required[@]}"
+          if [[ "$LINUX_RESULT" != success ]]; then echo "::warning::Linux was $LINUX_RESULT; testers keep the previous Linux download."; fi
           if [[ "$MACOS_RESULT" != success ]]; then echo "::warning::macOS was $MACOS_RESULT; testers keep the previous macOS download."; fi
 
       # Recording the release is also repository activity, which keeps the
