@@ -51,9 +51,14 @@ jobs:
       - name: The R2 key can write, read and delete, and R2_PUBLIC_URL serves the same bucket
         run: |
           set -euo pipefail
-          for name in R2_ACCOUNT_ID R2_BUCKET R2_PUBLIC_URL AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY; do
-            [[ -n "${!name}" ]] || { echo "::error::$name is empty"; exit 1; }
+          # The AWS_* names are the R2_ACCESS_KEY_ID and R2_SECRET_ACCESS_KEY secrets.
+          empty=()
+          for pair in R2_ACCOUNT_ID:R2_ACCOUNT_ID R2_BUCKET:R2_BUCKET R2_PUBLIC_URL:R2_PUBLIC_URL \
+                      AWS_ACCESS_KEY_ID:R2_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY:R2_SECRET_ACCESS_KEY; do
+            var="${pair%%:*}"; secret="${pair#*:}"
+            if [[ -n "${!var}" ]]; then echo "$secret: has a value"; else empty+=("$secret"); fi
           done
+          if (( ${#empty[@]} )); then echo "::error::These secrets are empty: ${empty[*]}"; exit 1; fi
           [[ "$R2_ACCOUNT_ID" =~ ^[0-9a-f]{32}$ ]] || echo "::warning::R2_ACCOUNT_ID does not look like a 32-character Cloudflare account id"
           endpoint="https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com"
           key="setup-check/${GITHUB_RUN_ID}.txt"
