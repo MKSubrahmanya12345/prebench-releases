@@ -35,6 +35,11 @@ on:
         required: false
         type: boolean
         default: true
+      only_macos:
+        description: Build macOS alone; Windows and Linux keep their current release
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -116,6 +121,7 @@ jobs:
   linux:
     name: Linux
     needs: check
+    if: ${{ !inputs.only_macos }}
     runs-on: ubuntu-latest
     steps:
       # Only needed when a new Arduino core version has to be packed, so it runs in the
@@ -201,6 +207,7 @@ jobs:
   windows:
     name: Windows
     needs: check
+    if: ${{ !inputs.only_macos }}
     runs-on: windows-latest
     defaults:
       run:
@@ -264,7 +271,7 @@ jobs:
   macos:
     name: macOS ${{ matrix.arch }}
     needs: check
-    if: inputs.macos
+    if: inputs.macos || inputs.only_macos
     strategy:
       fail-fast: false
       matrix:
@@ -345,18 +352,21 @@ jobs:
     needs: [linux, windows, macos]
     # Windows is the only required platform: a failed or skipped Linux/macOS build
     # keeps the previous download for that platform instead of blocking the release.
-    if: ${{ !cancelled() && needs.windows.result == 'success' }}
+    # A macOS-only release needs both macOS builds instead.
+    if: ${{ !cancelled() && (needs.windows.result == 'success' || (inputs.only_macos && needs.macos.result == 'success')) }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
     env:
       LINUX_RESULT: ${{ needs.linux.result }}
+      WINDOWS_RESULT: ${{ needs.windows.result }}
       MACOS_RESULT: ${{ needs.macos.result }}
     steps:
       - uses: actions/checkout@v4
       - name: Copy to latest, write latest.json, prune old releases
         run: |
-          required=(windows)
+          required=()
+          if [[ "$WINDOWS_RESULT" == success ]]; then required+=(windows); fi
           if [[ "$LINUX_RESULT" == success ]]; then required+=(linux); fi
           if [[ "$MACOS_RESULT" == success ]]; then required+=(macos-arm64 macos-x64); fi
           bash .github/scripts/finalize.sh "${required[@]}"
