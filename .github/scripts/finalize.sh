@@ -61,7 +61,7 @@ BASE="$base" TAG="$tag" node -e '
   const fresh = objects.map((o) => {
     const name = o.Key.split("/").pop()
     return { name, url: `${base}/releases/${tag}/${name}`, size: o.Size }
-  }).filter((a) => !a.name.startsWith("prebench-arduino-"))
+  }).filter((a) => !a.name.startsWith("prebench-arduino-") && !a.name.startsWith("arduino-cores-"))
   const mine = new Set(fresh.map((a) => platformOf(a.name)))
   const kept = (Array.isArray(previous.assets) ? previous.assets : [])
     .filter((a) => a && typeof a.name === "string" && typeof a.url === "string" && a.url.startsWith(`${base}/`))
@@ -93,6 +93,35 @@ if [[ -s "$work/prune.txt" ]]; then
   done < "$work/prune.txt"
 else
   echo "  nothing to prune"
+fi
+
+echo "== Pruning Arduino core archives no kept release uses"
+# Archives live once per core version under cores/shared/<platform>/. Each release lists the
+# ones its installers download in releases/<tag>/arduino-cores-<platform>.json.
+s3 s3 ls "s3://$bucket/releases/" --recursive > "$work/release-files.txt" || true
+grep -oE 'releases/v[^ ]+/arduino-cores-[a-z0-9-]+\.json$' "$work/release-files.txt" > "$work/core-manifests.txt" || true
+: > "$work/cores-used.txt"
+read_failed=0
+while read -r manifest; do
+  if s3 s3 cp "s3://$bucket/$manifest" "$work/m.json" --only-show-errors; then
+    grep -oE '/cores/shared/[^"]+\.tar\.gz' "$work/m.json" | sed 's#^/##' >> "$work/cores-used.txt" || true
+  else
+    read_failed=1
+  fi
+done < "$work/core-manifests.txt"
+if [[ "$read_failed" == 1 || ! -s "$work/cores-used.txt" ]]; then
+  echo "  skipped: no complete list of core archives in use, so nothing is deleted"
+else
+  s3 s3 ls "s3://$bucket/cores/shared/" --recursive | awk '{print $4}' | grep -E '\.tar\.gz$' > "$work/cores-all.txt" || true
+  pruned=0
+  while read -r key; do
+    grep -qxF "$key" "$work/cores-used.txt" && continue
+    echo "  deleting $key"
+    s3 s3 rm "s3://$bucket/$key" --only-show-errors
+    s3 s3 rm "s3://$bucket/$key.json" --only-show-errors || true
+    pruned=$((pruned + 1))
+  done < "$work/cores-all.txt"
+  echo "  $(sort -u "$work/cores-used.txt" | wc -l | tr -d ' ') in use, $pruned deleted"
 fi
 
 echo "== Checking the public copies"

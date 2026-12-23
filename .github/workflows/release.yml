@@ -118,11 +118,11 @@ jobs:
     needs: check
     runs-on: ubuntu-latest
     steps:
-      # The installer build plus the Arduino cores do not fit on a stock runner disk.
-      - name: Free disk space
+      # Only needed when a new Arduino core version has to be packed, so it runs in the
+      # background while the agent compiles instead of holding up the job for 100 s.
+      - name: Free disk space (in the background)
         run: |
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost
-          df -h /
+          nohup sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost >/dev/null 2>&1 &
 
       - uses: actions/checkout@v4
         with: { path: ci }
@@ -135,15 +135,6 @@ jobs:
       - name: Place the agent (no .env)
         run: bash ci/.github/scripts/place-agent.sh
 
-      - name: Cache key month
-        id: month
-        run: echo "value=$(date +%Y-%m)" >> "$GITHUB_OUTPUT"
-      - name: Restore the Arduino core cache
-        uses: actions/cache@v4
-        with:
-          path: ${{ runner.temp }}/arduino-cache
-          key: arduino-cores-${{ runner.os }}-${{ hashFiles('app/scripts/build-arduino-cores.sh') }}-${{ steps.month.outputs.value }}
-
       - uses: actions/setup-node@v4
         with: { node-version: 20, cache: npm, cache-dependency-path: app/package-lock.json }
       # A compiled module only loads on the Python it was built for. 3.12 last stays the default.
@@ -155,11 +146,28 @@ jobs:
             3.13
             3.12
 
+      - name: Restore the compiled agent
+        id: agent-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: agent-build
+          key: agent-${{ runner.os }}-${{ runner.arch }}-py310-313-${{ inputs.agent_commit }}-${{ hashFiles('app/scripts/compile-agent.py') }}
       - name: Compile the agent
+        if: steps.agent-cache.outputs.cache-hit != 'true'
         working-directory: app
         run: |
           python3.12 scripts/compile-agent.py --agent langgraph-agent --primary python3.12 --pythons python3.10 python3.11 python3.12 python3.13 --jobs 2
-          bash ../ci/.github/scripts/check-agent-compiled.sh langgraph-agent
+          mkdir -p ../agent-build
+          cp langgraph-agent/lgraph_agent.* langgraph-agent/.compiled ../agent-build/
+      - name: Save the compiled agent
+        if: steps.agent-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: agent-build
+          key: ${{ steps.agent-cache.outputs.cache-primary-key }}
+      - name: Use the compiled agent
+        working-directory: app
+        run: bash ../ci/.github/scripts/use-compiled-agent.sh langgraph-agent ../agent-build
 
       - name: Install dependencies
         working-directory: app
@@ -179,11 +187,9 @@ jobs:
 
       - name: Build the Linux installers
         working-directory: app
-        env:
-          PREBENCH_ARDUINO_CACHE: ${{ runner.temp }}/arduino-cache
         run: |
-          bash scripts/build-installer-tarball.sh
-          PREBENCH_SKIP_BUILD=1 bash scripts/build-installer-deb.sh
+          PREBENCH_KEEP_STAGE=1 bash scripts/build-installer-tarball.sh
+          PREBENCH_SKIP_BUILD=1 PREBENCH_REUSE_STAGE=1 bash scripts/build-installer-deb.sh
 
       - name: Publish to R2
         run: |
@@ -211,26 +217,34 @@ jobs:
       - name: Place the agent (no .env)
         run: bash ci/.github/scripts/place-agent.sh
 
-      - name: Cache key month
-        id: month
-        run: echo "value=$(date +%Y-%m)" >> "$GITHUB_OUTPUT"
-      - name: Restore the Arduino core cache
-        uses: actions/cache@v4
-        with:
-          path: ${{ runner.temp }}/arduino-cache
-          key: arduino-cores-${{ runner.os }}-${{ hashFiles('app/scripts/build-arduino-cores.sh') }}-${{ steps.month.outputs.value }}
-
       - uses: actions/setup-node@v4
         with: { node-version: 20, cache: npm, cache-dependency-path: app/package-lock.json }
       # The Windows installer bundles its own Python 3.12, so one compile is enough.
       - uses: actions/setup-python@v5
         with: { python-version: '3.12' }
 
+      - name: Restore the compiled agent
+        id: agent-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: agent-build
+          key: agent-${{ runner.os }}-${{ runner.arch }}-py312-${{ inputs.agent_commit }}-${{ hashFiles('app/scripts/compile-agent.py') }}
       - name: Compile the agent
+        if: steps.agent-cache.outputs.cache-hit != 'true'
         working-directory: app
         run: |
           python scripts/compile-agent.py --agent langgraph-agent --primary python --pythons python --jobs 2
-          bash ../ci/.github/scripts/check-agent-compiled.sh langgraph-agent
+          mkdir -p ../agent-build
+          cp langgraph-agent/lgraph_agent.* langgraph-agent/.compiled ../agent-build/
+      - name: Save the compiled agent
+        if: steps.agent-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: agent-build
+          key: ${{ steps.agent-cache.outputs.cache-primary-key }}
+      - name: Use the compiled agent
+        working-directory: app
+        run: bash ../ci/.github/scripts/use-compiled-agent.sh langgraph-agent ../agent-build
 
       - name: Install dependencies
         working-directory: app
@@ -240,8 +254,6 @@ jobs:
 
       - name: Build the Windows installer
         working-directory: app
-        env:
-          PREBENCH_ARDUINO_CACHE: ${{ runner.temp }}/arduino-cache
         run: bash scripts/build-installer-windows.sh
 
       - name: Publish to R2
@@ -286,11 +298,28 @@ jobs:
             3.13
             3.12
 
+      - name: Restore the compiled agent
+        id: agent-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: agent-build
+          key: agent-${{ runner.os }}-${{ runner.arch }}-py310-313-${{ inputs.agent_commit }}-${{ hashFiles('app/scripts/compile-agent.py') }}
       - name: Compile the agent
+        if: steps.agent-cache.outputs.cache-hit != 'true'
         working-directory: app
         run: |
           python3.12 scripts/compile-agent.py --agent langgraph-agent --primary python3.12 --pythons python3.10 python3.11 python3.12 python3.13 --jobs 2
-          bash ../ci/.github/scripts/check-agent-compiled.sh langgraph-agent
+          mkdir -p ../agent-build
+          cp langgraph-agent/lgraph_agent.* langgraph-agent/.compiled ../agent-build/
+      - name: Save the compiled agent
+        if: steps.agent-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: agent-build
+          key: ${{ steps.agent-cache.outputs.cache-primary-key }}
+      - name: Use the compiled agent
+        working-directory: app
+        run: bash ../ci/.github/scripts/use-compiled-agent.sh langgraph-agent ../agent-build
 
       - name: Install dependencies
         working-directory: app
@@ -345,10 +374,18 @@ jobs:
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
           [[ -f RELEASES.md ]] || printf '# PreBench releases\n\nInstallers are on dl.prebench.space and https://prebench.space/download.\n\n' > RELEASES.md
           line="- $PREBENCH_RELEASE_TAG, $(date -u +%Y-%m-%d), app ${APP_COMMIT:0:7}, agent ${AGENT_COMMIT:0:7}, macOS ${MACOS_RESULT}"
-          awk -v line="$line" 'NR==4{print; print line; next} {print}' RELEASES.md > RELEASES.md.new && mv RELEASES.md.new RELEASES.md
-          git add RELEASES.md
-          git commit -m "Release $PREBENCH_RELEASE_TAG"
-          git push origin HEAD:main
+          # Someone may push to main during the run: rebuild the line on the newest main and retry.
+          for attempt in 1 2 3; do
+            git fetch -q origin main && git reset -q --hard origin/main
+            [[ -f RELEASES.md ]] || printf '# PreBench releases\n\nInstallers are on dl.prebench.space and https://prebench.space/download.\n\n' > RELEASES.md
+            if grep -q "^- $PREBENCH_RELEASE_TAG," RELEASES.md; then echo "RELEASES.md already lists $PREBENCH_RELEASE_TAG."; break; fi
+            awk -v line="$line" 'NR==4{print; print line; next} {print}' RELEASES.md > RELEASES.md.new && mv RELEASES.md.new RELEASES.md
+            git add RELEASES.md
+            git commit -q -m "Release $PREBENCH_RELEASE_TAG"
+            git push -q origin HEAD:main && break
+            if [[ "$attempt" == 3 ]]; then echo "::warning::Could not record $PREBENCH_RELEASE_TAG in RELEASES.md; the release itself is published."; break; fi
+            sleep 5
+          done
           if ! git ls-remote --exit-code --tags origin "refs/tags/$PREBENCH_RELEASE_TAG" >/dev/null; then
             git tag "$PREBENCH_RELEASE_TAG"
             git push origin "refs/tags/$PREBENCH_RELEASE_TAG"

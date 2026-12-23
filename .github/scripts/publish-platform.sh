@@ -18,6 +18,9 @@ endpoint="https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com"
 
 cd "$dir"
 for f in "$@"; do [[ -f "$f" ]] || { echo "The build did not produce $f" >&2; exit 1; }; done
+# The Arduino core manifest (arduino-cores-<platform>.json, written by build-arduino-cores.sh)
+# goes up too, so finalize knows which archives under cores/shared/ are still in use.
+for f in arduino-cores-*.json; do [[ -f "$f" ]] && set -- "$@" "$f"; done
 
 for f in "$@"; do
   [[ "$f" == update-manifest-*.json ]] || continue
