@@ -252,13 +252,6 @@ jobs:
           npm ci --no-audit --no-fund
           npm --prefix frontend ci --no-audit --no-fund
 
-      # build-arduino-cores.sh uses pigz (parallel gzip) when it's on PATH; without it,
-      # packing esp32's large core falls back to single-threaded tar -czf and takes far
-      # longer than the same step on Linux, where the runner image ships pigz already.
-      - name: Install pigz
-        shell: pwsh
-        run: choco install pigz --no-progress -y
-
       - name: Build the Windows installer
         working-directory: app
         run: bash scripts/build-installer-windows.sh
