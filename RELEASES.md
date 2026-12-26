@@ -2,6 +2,7 @@
 
 Installers are on dl.prebench.space and https://prebench.space/download.
 
+- v0.1.73, 2026-12-26, app a876098, agent 14dec7b, macOS failure
 - v0.1.72, 2026-12-26, app 18e925c, agent 8d46283, macOS success
 - v0.1.71, 2026-12-26, app 9a8102c, agent d3ba6b5, macOS success
 - v0.1.70, 2026-12-25, app 279e3a0, agent c788162, macOS success
