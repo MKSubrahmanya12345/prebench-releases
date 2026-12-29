@@ -22,6 +22,10 @@ Download PreBench at **https://prebench.space/download**. The files are served f
 Installed apps find updates through `prebench.space/api/update/<os>`, which redirects
 to `releases/latest/update-manifest-<os>.json`.
 
+[`update-web.yml`](.github/workflows/update-web.yml) puts a version on app.prebench.space.
+With no inputs it ships the newest `main` of the app and the agent. It builds on the web
+server, which keeps the build log (`~/web-build.log`).
+
 [`keepalive.yml`](.github/workflows/keepalive.yml) pings the account service every
 14 minutes so it does not fall asleep on Render's free plan.
 
@@ -63,6 +67,8 @@ Actions minutes in the public repo are free either way.
 | --- | --- |
 | `PREBENCH_DEPLOY_KEY` | Private half of a read-only deploy key on the PreBench repo |
 | `AGENT_DEPLOY_KEY` | Private half of a read-only deploy key on prebench-admin |
+| `SITE_DEPLOY_KEY` | Private half of a read-only deploy key on prebench-site (its `web-app/` holds the build files) |
+| `STUDIO_SSH_KEY`, `STUDIO_KNOWN_HOSTS` | SSH key that can only submit a web build to the web server, and that server's host keys |
 | `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET`, `R2_PUBLIC_URL` | Cloudflare R2 API token with Object Read and Write on the release bucket, and the bucket's public URL |
 
 Only people with write access can run the workflows. There is no `pull_request`
