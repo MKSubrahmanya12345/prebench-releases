@@ -1,0 +1,64 @@
+name: Update the web version
+
+# Puts PreBench on app.prebench.space. With no inputs it ships the newest main of the
+# app and the agent; give commits or a tag to ship something else or go back.
+#
+#   gh workflow run update-web.yml -R MKSubrahmanya12345/prebench-releases
+#
+# The image is built on the web server, because it holds the private agent. This repo's
+# logs are public, so the server keeps the build output (~/web-build.log there).
+# STUDIO_SSH_KEY can only submit a build: prebench-site/web-app/accept-build.sh.
+
+on:
+  workflow_dispatch:
+    inputs:
+      app_commit:
+        description: PreBench commit or tag to ship
+        required: false
+        type: string
+        default: main
+      agent_commit:
+        description: prebench-admin commit whose desktop-agent/ ships
+        required: false
+        type: string
+        default: main
+
+permissions:
+  contents: read
+
+concurrency:
+  group: prebench-web
+  cancel-in-progress: false
+
+jobs:
+  web:
+    name: Build and switch the web version
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Check out PreBench
+        uses: actions/checkout@v4
+        with: { repository: MKSubrahmanya12345/PreBench, ref: '${{ inputs.app_commit }}', ssh-key: '${{ secrets.PREBENCH_DEPLOY_KEY }}', path: app, persist-credentials: false }
+      - name: Check out the private desktop agent
+        uses: actions/checkout@v4
+        with: { repository: MKSubrahmanya12345/prebench-admin, ref: '${{ inputs.agent_commit }}', ssh-key: '${{ secrets.AGENT_DEPLOY_KEY }}', path: agent, sparse-checkout: desktop-agent, persist-credentials: false }
+      - name: Check out the web build files
+        uses: actions/checkout@v4
+        with: { repository: MKSubrahmanya12345/prebench-site, ref: main, ssh-key: '${{ secrets.SITE_DEPLOY_KEY }}', path: site, sparse-checkout: web-app, persist-credentials: false }
+
+      - name: Build on the web server
+        env:
+          STUDIO_SSH_KEY: ${{ secrets.STUDIO_SSH_KEY }}
+          STUDIO_KNOWN_HOSTS: ${{ secrets.STUDIO_KNOWN_HOSTS }}
+          STUDIO_SERVER: azureuser@app.prebench.space
+          PREBENCH_MCP_REPO: ${{ github.workspace }}/app
+          PREBENCH_ADMIN_REPO: ${{ github.workspace }}/agent
+        run: |
+          install -d -m 700 ~/.ssh
+          (umask 077; printf '%s\n' "$STUDIO_SSH_KEY" > ~/.ssh/id_ed25519)
+          printf '%s\n' "$STUDIO_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          printf 'BatchMode yes\nConnectTimeout 20\nServerAliveInterval 30\n' > ~/.ssh/config
+          bash site/web-app/build.sh
+          echo "The web version is now app $(git -C app rev-parse --short HEAD), agent $(git -C agent rev-parse --short HEAD)."
+      - name: The site answers
+        run: curl -fsS --retry 3 --max-time 20 -o /dev/null https://app.prebench.space/
