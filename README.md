@@ -67,7 +67,6 @@ Actions minutes in the public repo are free either way.
 | --- | --- |
 | `PREBENCH_DEPLOY_KEY` | Private half of a read-only deploy key on the PreBench repo |
 | `AGENT_DEPLOY_KEY` | Private half of a read-only deploy key on prebench-admin |
-| `SITE_DEPLOY_KEY` | Private half of a read-only deploy key on prebench-site (its `web-app/` holds the build files) |
 | `STUDIO_SSH_KEY`, `STUDIO_KNOWN_HOSTS` | SSH key that can only submit a web build to the web server, and that server's host keys |
 | `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET`, `R2_PUBLIC_URL` | Cloudflare R2 API token with Object Read and Write on the release bucket, and the bucket's public URL |
 

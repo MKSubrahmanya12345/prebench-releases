@@ -7,7 +7,7 @@ name: Update the web version
 #
 # The image is built on the web server, because it holds the private agent. This repo's
 # logs are public, so the server keeps the build output (~/web-build.log there).
-# STUDIO_SSH_KEY can only submit a build: prebench-site/web-app/accept-build.sh.
+# STUDIO_SSH_KEY can only submit a build: web-app/accept-build.sh in PreBench.
 
 on:
   workflow_dispatch:
@@ -42,9 +42,9 @@ jobs:
       - name: Check out the private desktop agent
         uses: actions/checkout@v4
         with: { repository: MKSubrahmanya12345/prebench-admin, ref: '${{ inputs.agent_commit }}', ssh-key: '${{ secrets.AGENT_DEPLOY_KEY }}', path: agent, sparse-checkout: desktop-agent, persist-credentials: false }
-      - name: Check out the web build files
+      - name: Check out the web build files (always main, older tags have none)
         uses: actions/checkout@v4
-        with: { repository: MKSubrahmanya12345/prebench-site, ref: main, ssh-key: '${{ secrets.SITE_DEPLOY_KEY }}', path: site, sparse-checkout: web-app, persist-credentials: false }
+        with: { repository: MKSubrahmanya12345/PreBench, ref: main, ssh-key: '${{ secrets.PREBENCH_DEPLOY_KEY }}', path: site, sparse-checkout: web-app, persist-credentials: false }
 
       - name: Build on the web server
         env:
