@@ -26,9 +26,6 @@ to `releases/latest/update-manifest-<os>.json`.
 With no inputs it ships the newest `main` of the app and the agent. It builds on the web
 server, which keeps the build log (`~/web-build.log`).
 
-[`keepalive.yml`](.github/workflows/keepalive.yml) pings the account service every
-14 minutes so it does not fall asleep on Render's free plan.
-
 ## Why a release is fast, and when it is not
 
 A release used to take about 50 minutes. Most of that was the Arduino cores (ESP32, RP2040,
