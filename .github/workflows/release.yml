@@ -142,7 +142,7 @@ jobs:
         run: bash ci/.github/scripts/place-agent.sh
 
       - uses: actions/setup-node@v4
-        with: { node-version: 20, cache: npm, cache-dependency-path: app/package-lock.json }
+        with: { node-version: 24, cache: npm, cache-dependency-path: app/package-lock.json }
       # A compiled module only loads on the Python it was built for. 3.12 last stays the default.
       - uses: actions/setup-python@v5
         with:
@@ -225,7 +225,7 @@ jobs:
         run: bash ci/.github/scripts/place-agent.sh
 
       - uses: actions/setup-node@v4
-        with: { node-version: 20, cache: npm, cache-dependency-path: app/package-lock.json }
+        with: { node-version: 24, cache: npm, cache-dependency-path: app/package-lock.json }
       # The Windows installer bundles its own Python 3.12, so one compile is enough.
       - uses: actions/setup-python@v5
         with: { python-version: '3.12' }
@@ -296,7 +296,7 @@ jobs:
         run: bash ci/.github/scripts/place-agent.sh
 
       - uses: actions/setup-node@v4
-        with: { node-version: 20, cache: npm, cache-dependency-path: app/package-lock.json }
+        with: { node-version: 24, cache: npm, cache-dependency-path: app/package-lock.json }
       - uses: actions/setup-python@v5
         with:
           python-version: |
