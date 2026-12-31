@@ -373,8 +373,6 @@ jobs:
           if [[ "$LINUX_RESULT" != success ]]; then echo "::warning::Linux was $LINUX_RESULT; testers keep the previous Linux download."; fi
           if [[ "$MACOS_RESULT" != success ]]; then echo "::warning::macOS was $MACOS_RESULT; testers keep the previous macOS download."; fi
 
-      # Recording the release is also repository activity, which keeps the
-      # scheduled keepalive workflow from being switched off after 60 quiet days.
       - name: Record the release in RELEASES.md and tag it
         env:
           APP_COMMIT: ${{ inputs.app_commit }}
