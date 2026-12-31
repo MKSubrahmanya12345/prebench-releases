@@ -5,12 +5,13 @@
 #
 # 1. Checks that every required platform's checksum list is in releases/<tag>/ and
 #    that each file it lists is there.
-# 2. Copies releases/<tag>/ to releases/latest/ (server-side, no re-upload). Installed
-#    apps read releases/latest/update-manifest-<os>.json through prebench.space/api/update.
+# 2. Copies releases/<tag>/ to releases/latest/ (server-side, no re-upload).
 # 3. Writes releases/latest.json, which prebench.space/download reads. Assets of a
 #    platform missing from this release (macOS, if its build failed) are kept from the
 #    previous latest.json, so its download does not disappear.
-# 4. Deletes releases/<tag>/ and cores/<tag>/ for all but the newest KEEP_RELEASES tags
+# 4. Points releases/feeds/stable/<os>.txt at <tag> for each required platform. Installed apps
+#    follow it to releases/<tag>/update-manifest-<os>.json and check its signature.
+# 5. Deletes releases/<tag>/ and cores/<tag>/ for all but the newest KEEP_RELEASES tags
 #    (default 2), never a tag that latest.json still points at. R2's free tier is 10 GB.
 set -euo pipefail
 
@@ -72,6 +73,16 @@ BASE="$base" TAG="$tag" node -e '
 ' "$work/objects.json" "$work/previous.json" "$work/latest.json"
 s3 s3 cp "$work/latest.json" "s3://$bucket/releases/latest.json" --only-show-errors \
   --content-type application/json --cache-control 'no-cache'
+
+echo "== Pointing the update feeds at $tag"
+for label in "$@"; do
+  case "$label" in linux|windows) os="$label" ;; macos-arm64) os=darwin ;; *) continue ;; esac
+  grep -Fxq "update-manifest-$os.json.sig" "$work/names.txt" || { echo "The $os update manifest is not signed." >&2; exit 1; }
+  printf '%s' "$tag" > "$work/feed.txt"
+  s3 s3 cp "$work/feed.txt" "s3://$bucket/releases/feeds/stable/$os.txt" --only-show-errors \
+    --content-type text/plain --cache-control 'no-store'
+  echo "  $os"
+done
 
 echo "== Pruning old releases (keeping the newest $keep and anything latest.json uses)"
 s3 s3api list-objects-v2 --bucket "$bucket" --prefix releases/ --delimiter / --output json > "$work/prefixes.json"

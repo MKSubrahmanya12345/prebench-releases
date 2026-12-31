@@ -1,0 +1,57 @@
+name: Sign an existing release (one-off)
+
+# v0.1.88 was published before manifests were signed. This signs its manifests without
+# changing them and points the update feeds at it.
+on:
+  workflow_dispatch:
+    inputs:
+      tag: { required: true, type: string }
+      app_commit: { required: true, type: string }
+
+permissions:
+  contents: read
+
+concurrency:
+  group: prebench-release
+  cancel-in-progress: false
+
+jobs:
+  sign:
+    runs-on: ubuntu-latest
+    env:
+      TAG: ${{ inputs.tag }}
+      BASE: ${{ secrets.R2_PUBLIC_URL }}
+      BUCKET: ${{ secrets.R2_BUCKET }}
+      AWS_ENDPOINT_URL: https://${{ secrets.R2_ACCOUNT_ID }}.r2.cloudflarestorage.com
+      AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+      AWS_DEFAULT_REGION: auto
+      AWS_REQUEST_CHECKSUM_CALCULATION: when_required
+      AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
+    steps:
+      - uses: actions/checkout@v4
+        with: { repository: MKSubrahmanya12345/PreBench, ref: '${{ inputs.app_commit }}', ssh-key: '${{ secrets.PREBENCH_DEPLOY_KEY }}', path: app, persist-credentials: false }
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - name: Check each update file, sign its manifest and upload the signatures
+        env:
+          PREBENCH_UPDATE_SIGNING_KEY: ${{ secrets.PREBENCH_UPDATE_SIGNING_KEY }}
+        run: |
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          base="${BASE%/}"; mkdir out; cd out
+          for os in linux windows darwin; do
+            m="update-manifest-$os.json"
+            curl -fsS "$base/releases/$TAG/$m" -o "$m"
+            url="$(node -p 'JSON.parse(fs.readFileSync(process.argv[1])).artifact.url' "$m")"
+            sha="$(node -p 'JSON.parse(fs.readFileSync(process.argv[1])).artifact.sha256' "$m")"
+            [[ "$url" == "$base/releases/$TAG/"* ]]
+            curl -fsS "$url" | sha256sum | grep -q "^$sha "
+            node ../app/scripts/sign-update-manifest.cjs "$m"
+          done
+          for os in linux windows darwin; do
+            aws s3 cp "update-manifest-$os.json.sig" "s3://$BUCKET/releases/$TAG/" --only-show-errors --content-type application/octet-stream
+          done
+          printf '%s' "$TAG" > tag.txt
+          for os in linux windows darwin; do
+            aws s3 cp tag.txt "s3://$BUCKET/releases/feeds/stable/$os.txt" --only-show-errors --content-type text/plain --cache-control no-store
+          done

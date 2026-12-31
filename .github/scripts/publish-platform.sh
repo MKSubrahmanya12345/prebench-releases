@@ -5,7 +5,8 @@
 #
 # <label> names the checksum list (SHA256SUMS-<label>.txt): linux, windows,
 # macos-arm64, macos-x64. Update manifests are rewritten first so the bundle
-# they name is downloaded from R2, not GitHub. Nothing goes to releases/latest/
+# they name is downloaded from R2, not GitHub, then signed: installed apps refuse a
+# manifest without a valid <manifest>.sig next to it. Nothing goes to releases/latest/
 # here; the finalize job does that once every required platform is up.
 set -euo pipefail
 
@@ -16,6 +17,7 @@ tag="$PREBENCH_RELEASE_TAG"
 base="${R2_PUBLIC_URL%/}"
 endpoint="https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com"
 
+root="$PWD"
 cd "$dir"
 for f in "$@"; do [[ -f "$f" ]] || { echo "The build did not produce $f" >&2; exit 1; }; done
 # The Arduino core manifest (arduino-cores-<platform>.json, written by build-arduino-cores.sh)
@@ -27,6 +29,8 @@ for f in "$@"; do
   sed -i.bak "s#https://github.com/${PREBENCH_REPO}/releases/download/${tag}/#${base}/releases/${tag}/#g" "$f"
   rm -f "$f.bak"
   if grep -q 'github.com/.*/releases/download' "$f"; then echo "$f still points at GitHub." >&2; exit 1; fi
+  node "$root/app/scripts/sign-update-manifest.cjs" "$f"
+  set -- "$@" "$f.sig"
 done
 
 sha() { if command -v sha256sum >/dev/null 2>&1; then sha256sum "$@"; else shasum -a 256 "$@"; fi; }

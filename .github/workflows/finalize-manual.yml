@@ -45,7 +45,7 @@ jobs:
 
       - name: Validate inputs
         run: |
-          [[ "$PREBENCH_RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]] || { echo "::error::tag must look like v0.1.51"; exit 1; }
+          [[ "$PREBENCH_RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::tag must look like v0.1.51"; exit 1; }
           [[ -n "${{ inputs.platforms }}" ]] || { echo "::error::platforms is required, for example: windows"; exit 1; }
 
       - name: Copy to latest, write latest.json, prune old releases

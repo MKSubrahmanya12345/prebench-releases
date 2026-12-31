@@ -85,13 +85,15 @@ jobs:
           AGENT_COMMIT: ${{ inputs.agent_commit }}
           HAS_APP_KEY: ${{ secrets.PREBENCH_DEPLOY_KEY != '' }}
           HAS_AGENT_KEY: ${{ secrets.AGENT_DEPLOY_KEY != '' }}
+          HAS_SIGNING_KEY: ${{ secrets.PREBENCH_UPDATE_SIGNING_KEY != '' }}
         run: |
-          [[ "$PREBENCH_RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]] || { echo "::error::tag must look like v0.1.51"; exit 1; }
+          [[ "$PREBENCH_RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::tag must look like v0.1.51"; exit 1; }
           [[ "$APP_COMMIT" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::app_commit must be a full 40-character SHA"; exit 1; }
           [[ "$AGENT_COMMIT" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::agent_commit must be a full 40-character SHA"; exit 1; }
           missing=()
           [[ "$HAS_APP_KEY" == true ]] || missing+=(PREBENCH_DEPLOY_KEY)
           [[ "$HAS_AGENT_KEY" == true ]] || missing+=(AGENT_DEPLOY_KEY)
+          [[ "$HAS_SIGNING_KEY" == true ]] || missing+=(PREBENCH_UPDATE_SIGNING_KEY)
           for name in R2_ACCOUNT_ID R2_ACCESS_KEY_ID R2_SECRET_ACCESS_KEY R2_BUCKET R2_PUBLIC_URL; do
             [[ -n "${!name}" ]] || missing+=("$name")
           done
@@ -198,6 +200,8 @@ jobs:
           PREBENCH_SKIP_BUILD=1 PREBENCH_REUSE_STAGE=1 bash scripts/build-installer-deb.sh
 
       - name: Publish to R2
+        env:
+          PREBENCH_UPDATE_SIGNING_KEY: ${{ secrets.PREBENCH_UPDATE_SIGNING_KEY }}
         run: |
           version="${PREBENCH_RELEASE_TAG#v}"
           bash ci/.github/scripts/publish-platform.sh linux app/release/installer \
@@ -264,6 +268,8 @@ jobs:
         run: bash scripts/build-installer-windows.sh
 
       - name: Publish to R2
+        env:
+          PREBENCH_UPDATE_SIGNING_KEY: ${{ secrets.PREBENCH_UPDATE_SIGNING_KEY }}
         run: |
           bash ci/.github/scripts/publish-platform.sh windows app/release \
             PreBench-Windows-Installer-x64.zip prebench-update-windows.zip update-manifest-windows.json
@@ -342,6 +348,7 @@ jobs:
         env:
           ARCH: ${{ matrix.arch }}
           WITH_UPDATE: ${{ matrix.update }}
+          PREBENCH_UPDATE_SIGNING_KEY: ${{ secrets.PREBENCH_UPDATE_SIGNING_KEY }}
         run: |
           files=("PreBench-macOS-${ARCH}.dmg")
           if [[ "$WITH_UPDATE" == true ]]; then files+=(prebench-update-darwin.tar.gz update-manifest-darwin.json); fi
